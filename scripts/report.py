@@ -120,14 +120,22 @@ def figure(rows, replay):
         xticks=ix,
         xticklabels=["Dish", "Still palm", "Moving palm"],
     )
-    right.legend(frameon=False)
+    right.set_ylim(0, right.get_ylim()[1] * 1.21)
+    right.legend(frameon=False, ncol=2, loc="upper center")
     for ax in [left, right]:
         ax.grid(axis="y", color="#e1e7eb")
         ax.set_axisbelow(True)
     fig.text(
         0.075,
-        0.055,
-        "Open-loop evaluation on recorded camera observations. Hold state repeats the observed joint positions for the entire chunk.",
+        0.075,
+        f"Loaded class: {replay['model_class']}     |     First export shard SHA-256: {next(iter(replay['weight_sha256'].values()))[:24]}…",
+        color="#435467",
+        size=10,
+    )
+    fig.text(
+        0.075,
+        0.030,
+        "Replay uses recorded observations. Hold state repeats the measured joint positions throughout a chunk.",
         color="#435467",
         size=10,
     )
