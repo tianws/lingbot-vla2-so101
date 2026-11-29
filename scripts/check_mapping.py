@@ -12,10 +12,11 @@ import yaml
 from lingbotvla.data.vla_data.base_dataset import LeRobotDataset
 from lingbotvla.data.vla_data.utils import FeatureTransform
 from prepare_data import ROOT
+from splits import prepared_manifest
 
 
 def check(sources):
-    groups = json.loads((ROOT / "configs/episodes.json").read_text())
+    groups = json.loads(prepared_manifest(ROOT).read_text())
     recipe = Path(os.environ["LINGBOT_ROOT"]) / "configs/vla/robotwin/robotwin.yaml"
     data = yaml.safe_load(recipe.read_text())["data"]
     config = SimpleNamespace(

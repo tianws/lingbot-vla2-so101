@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import yaml
+from splits import prepared_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = "be969b8fd117fb70550c5d4bf4bc328211b5b1b6"
@@ -17,7 +18,9 @@ UPSTREAM = "be969b8fd117fb70550c5d4bf4bc328211b5b1b6"
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--steps", type=int, default=100)
+    parser.add_argument(
+        "--steps", type=int, required=True, help="Total optimizer steps for this run"
+    )
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
     if args.steps < 1:
@@ -53,7 +56,7 @@ def main():
         for p in (
             stats,
             ROOT / "configs/robot_configs/so101.yaml",
-            ROOT / "configs/episodes.json",
+            prepared_manifest(ROOT),
         )
     }
     signature = output / "so101_inputs.json"

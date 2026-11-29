@@ -11,6 +11,7 @@ import numpy as np
 import pyarrow.parquet as pq
 from lerobot.datasets import dataset_tools
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
+from splits import make_split
 
 ROOT = Path(__file__).resolve().parents[1]
 JOINTS = [
@@ -57,8 +58,12 @@ def statistics(samples):
     return {key: value.tolist() for key, value in values.items()}
 
 
-def prepare(sources, out):
-    groups = json.loads((ROOT / "configs/episodes.json").read_text())
+def prepare(sources, out, groups):
+    if set(groups) != {"dish", "palm_static", "palm_moving"}:
+        raise ValueError(
+            "The episode manifest must include dish, palm_static and palm_moving"
+        )
+    (out / "episodes.json").write_text(json.dumps(groups, indent=2) + "\n")
     samples = {"action": [], "observation.state": []}
     report = {}
     for name, group in groups.items():
@@ -122,6 +127,11 @@ if __name__ == "__main__":
     parser.add_argument(
         "sources", type=Path, help="Directory containing the three source datasets"
     )
+    parser.add_argument(
+        "--splits", type=Path, help="Use an existing local episode manifest"
+    )
+    parser.add_argument("--validation-fraction", type=float, default=0.2)
+    parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
     output = ROOT / "runs/data"
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -130,5 +140,12 @@ if __name__ == "__main__":
     with TemporaryDirectory(dir=output.parent) as staging:
         staged = Path(staging) / "data"
         staged.mkdir()
-        prepare(args.sources.resolve(strict=True), staged)
+        sources = args.sources.resolve(strict=True)
+        manifest = args.splits or ROOT / "configs/episodes.json"
+        groups = (
+            json.loads(manifest.read_text())
+            if args.splits or manifest.is_file()
+            else make_split(sources, args.validation_fraction, args.seed)
+        )
+        prepare(sources, staged, groups)
         staged.rename(output)

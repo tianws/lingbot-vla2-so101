@@ -1,0 +1,22 @@
+{
+  "base_model": "robbyant/lingbot-vla-v2-6b",
+  "base_revision": "11c703bf6a5c1f45b3b69168482da11fdbba53d7",
+  "base_shards_verified": true,
+  "updated_tensor": "model.action_out_proj.weight",
+  "robot": "SO101",
+  "policy_class": "LingBotVlaV2InferencePolicy",
+  "inference_mode": "offline replay of recorded robot observations",
+  "device": "NVIDIA GeForce RTX 3090",
+  "precision": "bfloat16",
+  "output_shape": [
+    50,
+    6
+  ],
+  "inference_completed_with_finite_actions": true,
+  "export_matches_loaded_weights": true,
+  "weight_sha256": {
+    "model-00001-of-00003.safetensors": "6944fdd844a04e61c6a1e302b8d5b004c295a6dd74464bee448c7eea5d538856",
+    "model-00002-of-00003.safetensors": "d3b456f625f705a87b2bdd7cf5531edd4548ed93484998c0f58b119936b33107",
+    "model-00003-of-00003.safetensors": "736acc213cf4e6d926c53acd94a267ea1d470756f193d1c1b22f0da9f2eed9bf"
+  }
+}

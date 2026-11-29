@@ -13,6 +13,7 @@ from checkpoint import sha256
 from deploy.lingbot_vla_v2_policy import LingbotVLAv2Server
 from lingbotvla.data.vla_data.base_dataset import LeRobotDataset
 from prepare_data import ROOT, TASKS
+from splits import prepared_manifest
 
 
 def mean_errors(errors):
@@ -76,7 +77,7 @@ def main():
         "chunk": args.chunk,
         "groups": {},
     }
-    splits = json.loads((ROOT / "configs/episodes.json").read_text())
+    splits = json.loads(prepared_manifest(ROOT).read_text())
     times = []
     for group, split in splits.items():
         task = "dish" if group == "dish" else "palm"
@@ -85,7 +86,9 @@ def main():
         path = ROOT / "runs/data" / group / "validation"
         dataset = LeRobotDataset(group, root=path)
         predicted_errors, hold_errors, episodes = [], [], []
-        for ep, original in enumerate(split["validation"][: args.episodes_per_group]):
+        for ep, original in enumerate(
+            sorted(split["validation"])[: args.episodes_per_group]
+        ):
             meta = dataset.meta.episodes[ep]
             start, end = meta["dataset_from_index"], meta["dataset_to_index"]
             policy.reset("so101")
