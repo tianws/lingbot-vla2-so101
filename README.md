@@ -1,81 +1,116 @@
-# LingBot-VLA 2.0 在 SO101 上的训练与推理
+# 小Q：给本地大模型助手接入机械臂
 
-这个项目把 LingBot-VLA 2.0 接到 SO101 单臂的双相机示范数据上。策略接收顶视图、腕部图像、当前关节状态和英文指令，输出五个关节和夹爪的绝对位置序列。模型、动作专家和分布式训练器来自 [Robbyant 官方实现](https://github.com/Robbyant/lingbot-vla-v2/tree/be969b8fd117fb70550c5d4bf4bc328211b5b1b6)。
+**一句话，帮我收好腕带，也能递到手边。**
 
-本机已完成双 RTX 3090 微调、权重导出和单卡离线推理。校验时直接比较官方基座与导出模型的动作输出层，并逐个核对导出文件与推理实际加载分片的 SHA256。[模型校验记录](docs/model-verification.json) · [验证图](docs/model-verification.png)
+项目源于生活中的一个小困扰：躺在床上时，常常够不到随手放在桌上的腕带。我们希望机械臂能听懂语音，在不用时帮忙把腕带收进碟子，需要时再递到手掌上。
 
-## SO101 数据接口
+为此，我们给已有的本地大模型助手“小Q”接入了 SO-ARM101 机械臂：以 LingBot-VLA 2.0 学习两类腕带操作，将微调模型适配到 LeRobot 框架执行，并打通语音、任务调用和网页控制台。视频展示了这套系统的连续真机执行，以及受到人为干扰后无需重复指令便能继续完成任务的表现。
 
-| 输入或输出 | 约定 |
+## 1. 项目基本信息
+
+| 项目 | 内容 |
 |---|---|
-| 顶视与腕部图像 | LeRobot v3.0 的 `observation.images.top` 和 `observation.images.wrist`。顶视为 640 × 480，腕部为 480 × 640（宽 × 高），使用录制时的朝向。分别映射到模型的顶视和左腕视角。 |
-| 关节状态与动作 | 按 shoulder pan、shoulder lift、elbow flex、wrist flex、wrist roll、gripper 排列。前五维以度为单位，夹爪使用 0–100 的标定开度。 |
-| 模型动作空间 | 关节占用 55 维布局的索引 0–4，夹爪占用索引 28。后处理将动作还原为 SO101 的六维控制量。 |
-| 指令 | 放碟使用 `Pick up the wristband from the table and place it in the dish.`。静止手掌和移动手掌共用 `Pick up the wristband and place it on the person's open palm.`。 |
+| 机器人本体 | SO-ARM101 桌面单臂 |
+| 真机模型父权重 | [robbyant/lingbot-vla-v2-6b-robotwin](https://huggingface.co/robbyant/lingbot-vla-v2-6b-robotwin) |
+| 本地助手 | 小Q，团队部署的 Qwen3.8-27B |
+| 感知与计算 | top 顶部相机＋腕部相机；VLA 推理使用 RTX 3090 |
+| 推理部署 | 微调后的 LingBot-VLA 2.0 接入 LeRobot，结合 RTC 执行 |
+| 交互方式 | “小Q小Q”前缀语音、局域网网页文字输入 |
+| 演示文件 | `demo_video.mp4`，约 73.4 秒，1280×720 |
 
-相机名称、关节顺序和动作槽由同一份配置定义。训练期间保存该配置、归一化统计和数据划分的指纹，回放时据此核对输入。[SO101 映射配置](configs/robot_configs/so101.yaml)
+上述父权重与训练说明对应真机 Demo；仿真必做任务的模型来源与复现流程在提交包中另行说明。
 
-## 环境和权重
+## 2. 任务说明
 
-工作环境为 Linux、Python 3.12、PyTorch 2.8.0、TorchCodec 0.6.0、Transformers 4.57.3 和 LeRobot 0.4.2。已有官方训练环境时可直接激活。首次安装可使用固定提交中的环境脚本，并准备可解码 AV1 的 FFmpeg 及可用的 CUDA 工具链。
+### 2.1 从随手放置到按需递送
 
-```bash
-export LINGBOT_ROOT=/path/to/lingbot-vla-v2
-git clone https://github.com/Robbyant/lingbot-vla-v2.git "$LINGBOT_ROOT"
-git -C "$LINGBOT_ROOT" checkout be969b8fd117fb70550c5d4bf4bc328211b5b1b6
-bash "$LINGBOT_ROOT/tools/create_train_env.sh"
-conda activate lingbotvla
-export PYTHONPATH="$LINGBOT_ROOT${PYTHONPATH:+:$PYTHONPATH}"
-```
+操作对象是视频中的**浅蓝色腕带**。围绕“整理”和“够不到时递给我”两种日常需求，设计了以下任务：
 
-在本仓库根目录执行后续命令。首次安装可用 `python -m pip install -r requirements-so101.txt` 补齐 LeRobot 数据工具依赖。上游的多数据集清单按空格分列，请使用路径中没有空格的项目目录。将 `CHECKPOINT_ROOT` 指向含有下列三个子目录的目录。
+| 任务 | 目标 | 发送给 LingBot-VLA 2.0 的提示词 |
+|---|---|---|
+| 桌面归置 | 抓起桌上的腕带，放入绿色碟子 | `Pick up the wristband from the table and place it in the dish.` |
+| 人机递送 | 抓起腕带，放到人的张开手掌上 | `Pick up the wristband and place it on the person's open palm.` |
 
-| 子目录 | 来源与内容 |
+用户通过自然语言表达需求，由“小Q”选择对应任务并调用机械臂执行。项目以个人生活中的取放需求为起点，探索让本地智能助手具备实际动手能力。
+
+### 2.2 挑战与贡献
+
+- **让交互落到真实动作**：衔接本地语音识别、语言模型分析、skill 调用与 VLA 执行，完成从一句指令到物品取放的流程。
+- **把任务模型部署到桌面机械臂**：通过真机演示微调，结合 LeRobot 推理适配与 RTC，将模型接入 SO-ARM101 的实际运行流程。
+- **应对执行中的变化**：连续实拍保留了人为干扰和场景重置，展示不同位置下的执行表现，以及受到干扰后继续任务的能力。
+
+## 3. 数据与训练
+
+团队通过 **leader 臂遥操作**采集演示，以官方发布的 `robbyant/lingbot-vla-v2-6b-robotwin` 为父权重，进行**全量参数微调，训练 10 个 epoch**。
+
+| 任务 | 演示数量 |
+|---|---:|
+| 腕带放入碟子 | 50 集 |
+| 腕带放到手掌 | 50 集 |
+| 合计 | 100 集 |
+
+真机感知采用 top 与腕部双相机。训练完成后，将模型适配到 LeRobot 框架，在 RTX 3090 上推理执行。Leader 臂用于采集训练演示；视频中的部署执行由“小Q”调用任务模型完成。
+
+## 4. Demo 效果
+
+### 4.1 执行流程
+
+1. 初始化任务模型，机械臂进入待命状态。
+2. 用户发出以“小Q小Q”开头的语音；本地 ASR 转成文字，前缀检查通过后交给“小Q”分析。
+3. “小Q”调用相应 skill，将英文任务提示词传给 LingBot-VLA 2.0。
+4. 模型结合相机观测，通过 LeRobot 与 RTC 执行抓取、移动和放置；网页同步展示指令、回复和后端状态。
+
+网页文字输入也可直接发起任务。视频所示的执行中干扰发生后，用户无需重新下达指令，机械臂能够继续完成任务。
+
+### 4.2 连续实拍说明
+
+视频由**两段连续实拍按顺序拼接，段内无删剪、无加速**。
+
+| 视频部分 | 展示重点 |
 |---|---|
-| `lingbot-vla-v2-6b` | [LingBot 官方基座](https://huggingface.co/robbyant/lingbot-vla-v2-6b/tree/11c703bf6a5c1f45b3b69168482da11fdbba53d7)。保留模型分片、`depth/` 及 `dino_video/`。 |
-| `Qwen3-VL-4B-Instruct` | [Qwen 视觉语言配置、分词器和图像处理文件](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct/tree/ebb281ec70b05090aa6165b016eac8ec08e71b17)。 |
-| `moge-2-vitb-normal` | [MoGe-2 深度教师](https://huggingface.co/Ruicheng/moge-2-vitb-normal/tree/ca5f0e07ff01d3e5a364c1d954ed12ee1814b368) 的 `model.pt`。 |
+| 第一段：“语音识别人机交互” | 从语音交互到腕带归置、手掌递送的完整流程；右下角平板展示网页控制台 |
+| 第二段：“各个位置任务都能完成” | 执行中的人为干扰，以及重置不同位置后的任务执行 |
 
-```bash
-export CHECKPOINT_ROOT=/path/to/checkpoints
-repo_root="$PWD"
-(cd "$CHECKPOINT_ROOT/lingbot-vla-v2-6b" && sha256sum -c "$repo_root/configs/base.sha256")
+### 4.3 日常使用表现
+
+| 任务 | 成功率（经验估计） |
+|---|---:|
+| 腕带放入碟子 | 约 95% |
+| 腕带放到手掌 | 约 95% |
+
+以上为团队日常调试的经验估计，适用于当前任务与部署场景，不作为固定测试集的量化结果。
+
+## 5. 技术方案
+
+### 5.1 本地助手与机械臂协作
+
+“小Q”负责理解需求并调用任务，LingBot-VLA 2.0 负责结合视觉观测生成机械臂动作，LeRobot 承接真机推理与执行。整体流程如下：
+
+```text
+语音识别结果 / 网页文字 → 小Q → skill → 任务提示词
+任务提示词＋top / 腕部观测 → LingBot-VLA 2.0 推理
+模型动作块 → LeRobot / RTC 执行 → SO-ARM101
+运行状态、指令与回复 → 局域网网页控制台
 ```
 
-## 准备数据
+### 5.2 LeRobot 适配与 RTC 执行
 
-将三组 30 FPS 的 LeRobot 数据以目录或符号链接放在 `DATA_ROOT` 下。目录名分别为 `dish`、`palm_static` 和 `palm_moving`。准备工具按完整 episode 划分训练与留出集，保留原始视频和时间戳，从训练集估计关节和夹爪的归一化统计。准备完成后，保留原视频目录供训练和推理读取。
+LeRobot 提供策略、相机和机器人接口。本项目将训练好的 LingBot-VLA 2.0 接入该框架，用于 SO-ARM101 真机推理执行。此类适配的关键在于保持模型与实体机器人之间的数据和控制语义一致：
 
-```bash
-export DATA_ROOT=/path/to/local-datasets
-python scripts/prepare_data.py "$DATA_ROOT"
-python scripts/check_mapping.py "$DATA_ROOT"
-```
+| 工程要点 | 需要衔接的内容 |
+|---|---|
+| 观测一致性 | 双相机视角、图像处理与状态输入需和训练配置对应 |
+| 动作一致性 | 模型输出需对应机械臂关节与夹爪，并保持训练时的归一化和动作定义 |
+| 执行时序 | 动作块生成与实体运动需要协调，处理推理延迟和相邻动作块的衔接 |
 
-可使用 `--seed` 和 `--validation-fraction` 调整划分。已有自己的划分时，给准备命令传入 `--splits /path/to/episodes.json`。该文件以三组目录名作为键，每组包含源数据目录名 `source` 以及按原始 episode 编号指定的 `train`、`validation` 数组。实际划分和运行产物写入本机的 `runs/`。
+这些也是 LeRobot 官方策略接入文档强调的接口与处理流程要求。本项目的适配价值在于将它们与具体任务模型、SO-ARM101 和“小Q”的调用流程贯通。[策略接入参考](https://huggingface.co/docs/lerobot/main/en/bring_your_own_policies)
 
-## 双卡训练
+部署采用 RTC（Real-Time Chunking）：在执行当前动作块时计算后续动作，并处理动作块之间的衔接，以支持连续执行。LingBot-VLA 2.0、LeRobot 与 RTC 均为采用的已有模型、框架和方法；本项目的贡献是任务微调、真机部署适配及交互系统集成。[RTC 方法说明](https://huggingface.co/docs/lerobot/rtc)
 
-在环境变量 `TRAIN_STEPS` 中指定本次训练的优化步数，再运行下面的命令。训练使用 FSDP2 分片和梯度检查点，冻结 Qwen3-VL 主干，微调动作专家，并使用官方深度与视频辅助损失。每个进程的批量为 1，全局批量为 2。训练结束时导出 Hugging Face 格式的权重分片。
+### 5.3 局域网控制台
 
-```bash
-CUDA_VISIBLE_DEVICES=0,1 python scripts/train.py --steps "${TRAIN_STEPS:?请先设置本次训练的目标步数}"
-```
+同一局域网内的设备可通过网址访问“小Q”控制台，查看和控制机械臂后端状态、阅读语音识别内容与助手回复，也可直接发送文字任务。视频右下角的平板即为控制台终端，使交互过程与机械臂动作可以在同一现场观察。
 
-继续已有训练时，使用 `--resume` 并把 `--steps` 设为新的累计目标。训练器使用 `runs/train/checkpoints/` 中保存的模型和优化器状态恢复。[训练入口](scripts/train.py)
+### 5.4 当前范围与后续改进
 
-## 单卡部署与离线推理
-
-在同一台机器上，选择已导出的检查点，用 SO101 记录的相机图像和关节状态运行策略。回放调用官方 `LingBotVlaV2InferencePolicy`，按训练时的映射还原动作。默认覆盖两条指令，也可用 `--task dish` 或 `--task palm` 选择任务。
-
-```bash
-MODEL_DIR="$PWD/runs/train/checkpoints/global_step_${TRAIN_STEPS}/hf_ckpt"
-CUDA_VISIBLE_DEVICES=0 python scripts/replay.py --checkpoint "$MODEL_DIR"
-```
-
-运行下列命令可生成该模型的校验记录。工具核对官方基座分片，在相同精度下检查动作输出层的权重更新，并比较导出分片与推理加载分片的校验值。[推理入口](scripts/replay.py) · [权重校验工具](scripts/checkpoint.py)
-
-```bash
-python scripts/checkpoint.py "$CHECKPOINT_ROOT/lingbot-vla-v2-6b" "$MODEL_DIR" \
-  --replay runs/replay.json --output runs/model-verification.json
-```
+当前 Demo 覆盖腕带归置、手掌递送及视频中的扰动场景。后续将围绕抓取与放置的失败情况改进演示数据，并扩展物体种类和初始位置范围，逐步提升日常使用的稳定性。
